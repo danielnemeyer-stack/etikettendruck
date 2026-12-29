@@ -2,9 +2,10 @@
 /* Etikettendruck: nimmt Etiketten nur aus dem Kartenbestand des Besitzers an und druckt sie per Bluetooth auf einem NIIMBOT B1 Pro.
    Es gibt keine Eingabefelder, keinen Server, keinen Speicher und keine Netzwerkzugriffe.
    Die Daten stehen hinter dem # der Adresse, das der Browser nie an einen Server schickt:
-     v1.<Daten>.<Unterschrift>   Daten = Version, Format, Anzahl, Zeit (4 Byte), gepackte Schwarz-Weiß-Punkte
+     v1.<Daten>.<Unterschrift>   Daten = Version, Format, Anzahl, Zeit (4 Byte), Rückweg (Länge, Text), gepackte Schwarz-Weiß-Punkte
    Geprüft wird in dieser Reihenfolge: Form und Länge, Unterschrift (ECDSA P-256), Format, Anzahl, Zeit, genaue Größe.
-   Erst danach wird etwas angezeigt. Es sind nur Bildpunkte, kein Text und kein Code. */
+   Erst danach wird etwas angezeigt. Es sind nur Bildpunkte, kein Code. Der Rückweg darf nur auf ein
+   Artefakt bei claude.ai zeigen und wird nie angezeigt. */
 (()=>{
 const PUB={kty:'EC',crv:'P-256',x:'3KkjPrfik8ELI3tHgl7VVK0t6DjTOge96K2EMYas2p8',y:'EebcdwVoad_2K4MBigbs51QuzLlMXQADVKNp86gRURM'};
 const SIZES={1:{w_px:576,h_px:354,dpi:300,name:'50 × 30 mm'},2:{w_px:472,h_px:354,dpi:300,name:'40 × 30 mm'}};
@@ -26,10 +27,11 @@ async function open(h){
   const d=bytes(m[1]),sig=bytes(m[2]);if(sig.length!==64)throw new Refuse('Unterschrift');
   const key=await crypto.subtle.importKey('jwk',PUB,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
   if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,sig,d))throw new Refuse('Unterschrift');
-  const size=Object.hasOwn(SIZES,d[1])?SIZES[d[1]]:null,n=d[2];if(d[0]!==1||!size||n<1||n>MAX)throw new Refuse('Format');
+  const size=Object.hasOwn(SIZES,d[1])?SIZES[d[1]]:null,n=d[2];if(d[0]!==2||!size||n<1||n>MAX)throw new Refuse('Format');
   const age=Date.now()/1000-new DataView(d.buffer).getUint32(3);if(age>HOURS*3600||age<-600)throw new Refuse('Zeit');
-  const st=size.w_px/8,one=st*size.h_px,bits=await inflate(d.subarray(7),one*n);
-  return {size,bits,one,st,n};
+  const rl=d[7],back=String.fromCharCode(...d.subarray(8,8+rl));if(!/^[A-Za-z0-9]{10,40}#(etiketten|karte-[A-Za-z0-9-]{1,20})$/.test(back))throw new Refuse('Rückweg');
+  const st=size.w_px/8,one=st*size.h_px,bits=await inflate(d.subarray(8+rl),one*n);
+  return {back:'https://claude.ai/artifact/'+back,size,bits,one,st,n};
 }
 function paint({size,bits,one,st,n}){
   const list=[];
@@ -42,12 +44,12 @@ function paint({size,bits,one,st,n}){
 }
 const WHY={Zeit:'Dieser Drucklink ist abgelaufen. Tippe im Kartenbestand noch einmal auf „Direkt drucken“.'};
 async function load(){
-  if(busy)return;const h=location.hash;job=null;$('go').hidden=true;$('labels').replaceChildren();
+  if(busy)return;const h=location.hash;job=null;$('go').hidden=$('back').hidden=true;$('labels').replaceChildren();
   if(h)history.replaceState(null,'',location.pathname);           /* Daten sofort aus Adresszeile und Verlauf nehmen */
   if(!h){say('Hier gibt es nichts einzugeben. Etiketten kommen nur aus dem Kartenbestand.');return}
   try{
     if(top!==self)throw new Refuse('Rahmen');
-    const j=await open(h);j.list=paint(j);job=j;$('labels').replaceChildren(...j.list);$('go').hidden=false;button();
+    const j=await open(h);j.list=paint(j);job=j;$('back').hidden=false;$('back').textContent=/#karte-/.test(j.back)?'Zurück zur Karte':'Zurück zum Kartenbestand';$('labels').replaceChildren(...j.list);$('go').hidden=false;button();
     if(!Niimbot.isSupported())say('Dieser Browser kann kein Bluetooth. Öffne den Link in Chrome.','err');else say('Format '+j.size.name+'. Drucker einschalten, dann tippen.');
   }catch(e){say(WHY[e instanceof Refuse?e.message:'']||'Abgelehnt: Dieses Etikett stammt nicht aus dem Kartenbestand oder wurde verändert.','err')}
 }
@@ -62,9 +64,12 @@ $('go').addEventListener('click',async()=>{
   try{
     const o={model:MODEL,size:job.size,onProgress:()=>say('Druckt …')};
     if(job.n===1)await Niimbot.printImage(job.list[0],o);else await Niimbot.printBatch(job.list,o);
-    say(job.n>1?'Fertig: '+job.n+' Etiketten gedruckt.':'Fertig, Etikett gedruckt.','ok');
+    say(job.n>1?'Fertig: '+job.n+' Etiketten gedruckt. Es geht zurück …':'Fertig, Etikett gedruckt. Es geht zurück …','ok');
+    setTimeout(()=>window.close(),1200);   /* zurück in die App; darf der Tab sich nicht schließen, bleibt der Knopf */
+    setTimeout(()=>{if(!busy)say('Fertig gedruckt.','ok')},2200);
   }catch(e){console.error(e);say(errText(e),'err')}
   busy=false;button();
 });
+$('back').addEventListener('click',()=>{if(!job)return;const u=job.back;window.close();setTimeout(()=>{location.href=u},400)});
 addEventListener('hashchange',load);load();
 })();

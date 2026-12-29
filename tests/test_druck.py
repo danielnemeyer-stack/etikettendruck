@@ -19,7 +19,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): H.log.append(self.requestline)
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=str(W))); threading.Thread(target=srv.serve_forever, daemon=True).start(); URL = f'http://127.0.0.1:{srv.server_port}/'
 ONE = 72 * 354; R = random.Random(1); bild = lambda: bytes(R.choice((0, 0, 0, 255, 170)) for _ in range(ONE))
-def pack(bits, ver=1, size=1, cnt=1, t=None): return bytes([ver, size, cnt]) + struct.pack('>I', int(time.time() if t is None else t)) + zlib.compress(bits)
+BACK = b'Abc123Abc123Abc123#karte-PK-00007'
+def pack(bits, ver=2, size=1, cnt=1, t=None, back=BACK): return bytes([ver, size, cnt]) + struct.pack('>I', int(time.time() if t is None else t)) + bytes([len(back)]) + back + zlib.compress(bits)
 def sign(d, k=KEY):
     r, s = decode_dss_signature(k.sign(d, ec.ECDSA(hashes.SHA256()))); return r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
 def link(d, sig=None): return '#v1.' + b64(d) + '.' + b64(sig or sign(d))
@@ -75,7 +76,18 @@ def t(b):
 @test('Auch mit gültiger Unterschrift: abgelaufen, falsches Format, falsche Menge, Speicherbombe')
 def t(b):
     x = bild(); now = time.time(); assert 'abgelaufen' in Page(b, link(pack(x, t=now - 25 * 3600))).zu() and 'abgelaufen' in Page(b, link(pack(x, t=now + 3600))).zu()
-    for d in (pack(x, ver=2), pack(x, size=0), pack(x, size=3), pack(x, size=255), pack(x, cnt=0), pack(x * 11, cnt=11), pack(x, cnt=2), pack(x[:-1]), pack(x + b'\0'), pack(bytes(100_000_000)), pack(x)[:-20], pack(x)[:7] + b'kein zlib', pack(x)[:12]): assert 'Abgelehnt' in Page(b, link(d)).zu(d[:3])
+    for d in (pack(x, ver=1), pack(x, ver=3), pack(x, size=0), pack(x, size=3), pack(x, size=255), pack(x, cnt=0), pack(x * 11, cnt=11), pack(x, cnt=2), pack(x[:-1]), pack(x + b'\0'), pack(bytes(100_000_000)), pack(x)[:-20], pack(x)[:8 + len(BACK)] + b'kein zlib', pack(x)[:12]): assert 'Abgelehnt' in Page(b, link(d)).zu(d[:3])
+@test('Rückweg: nur zum eigenen Artefakt, nie zu fremden Adressen, Knopf und automatisches Schließen')
+def t(b):
+    x = bild()
+    for z in (b'', b'https://evil.example/', b'//evil.example/#etiketten', b'../x#etiketten', b'javascript:alert(1)#etiketten', b'Abc123Abc123#andere', b'Abc123Abc123#karte-<b>', b'Abc123Abc123#etiketten\n', b'Abc123Abc123?x=1#etiketten', b'Abc123Abc123#karte-' + b'A' * 21, b'A' * 200): assert 'Abgelehnt' in Page(b, link(pack(x, back=z))).zu(z)
+    P = Page(b, link(pack(x))); P.p.route('https://claude.ai/**', lambda r: r.fulfill(body='App')); P.p.evaluate('window.close=()=>{window.__zu=1}'); assert P.p.inner_text('#back') == 'Zurück zur Karte'; P.p.click('#back'); P.p.wait_for_url('https://claude.ai/artifact/Abc123Abc123Abc123#karte-PK-00007', timeout=3000)
+    P = Page(b, link(pack(x, back=b'Abc123Abc123#etiketten'))); assert P.p.inner_text('#back') == 'Zurück zum Kartenbestand'
+    for wie in ('drucken', 'knopf'):
+        c = b.new_context(); c.add_init_script(BT % (4097, 'false')); p = c.new_page(); p.goto(URL + 'README.md'); p.set_content(f'<a target="_blank" rel="noopener noreferrer" href="{URL}{link(pack(x))}">x</a>')
+        with c.expect_page() as i: p.click('a')
+        q = i.value; q.wait_for_selector('#go:not([hidden])'); q.click('#go' if wie == 'drucken' else '#back'); p.wait_for_timeout(4000); assert q.is_closed() and len(c.pages) == 1, wie
+    P = Page(b, link(pack(x)), dead='true'); P.p.evaluate("Niimbot.PAGE_ACK_MS=300;window.close=()=>{window.__zu=1};0"); assert 'nicht bestätigt' in P.druck(4000); assert not P.p.evaluate('window.__zu||0'), 'schließt trotz Fehler'
 @test('Schutzregel des Browsers: eingeschleuste Skripte, HTML und Datenversand sind blockiert')
 def t(b):
     P = Page(b, link(pack(bild()))); fort = []; P.p.route('https://evil.example/**', lambda r: (fort.append(1), r.abort())); k = len(H.log); r = P.p.evaluate("""async()=>{const o=[];const s=document.createElement('script');try{s.textContent='window.__pwn=1'}catch(e){o.push('skript')}document.body.append(s);try{document.body.insertAdjacentHTML('beforeend','<img src=x onerror="window.__pwn=1">')}catch(e){o.push('html')}

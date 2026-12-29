@@ -6,6 +6,7 @@ Kleine Webseite, die Etiketten per Bluetooth auf einem NIIMBOT B1 Pro druckt. Si
 - Die Etiketten kommen als Bildpunkte im Teil hinter dem `#` der Adresse. Diesen Teil schickt der Browser an keinen Server.
 - Angenommen werden nur Etiketten, die mit dem privaten Schlüssel der App unterschrieben sind (ECDSA P-256). Hier liegt nur der öffentliche Schlüssel, mit dem sich nichts unterschreiben lässt.
 - Links gelten 24 Stunden.
+- Nach dem Druck schließt sich die Seite. Der Rückweg steht im unterschriebenen Teil und darf nur zu einem Artefakt bei claude.ai führen.
 - Gedruckt wird erst nach einem Tipp und der Druckerauswahl des Browsers.
 
 Braucht Chrome (Android oder Computer). Tests: `python3 tests/test_druck.py`
