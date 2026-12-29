@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -11,7 +11,8 @@
 <link rel="icon" type="image/png" sizes="192x192" href="karti-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="karti-512.png">
 <link rel="apple-touch-icon" sizes="192x192" href="karti-192.png">
-<link rel="stylesheet" href="start.css" integrity="sha384-sW/M8bnCvz6YMlT3tk8mNrrjeoa0s7BOixwqpZcSnT3dLaKboDri49OQyoeiAZTf">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="start.css" integrity="sha384-nLPfctyCiQcdNI1VFr1NgO90H7e7E5NIuVUmr7lStD5kMpZEyuCxiQndQYtQZyOL">
 </head>
 <body>
 <main>
@@ -19,11 +20,13 @@
  <h1>Kartenbestand</h1>
  <p id="msg" role="status">Öffne deinen Kartenbestand …</p>
  <div id="neu" hidden>
-  <p>So kommt Karti auf deinen Startbildschirm:</p>
-  <ol><li>Tippe oben rechts in Chrome auf die drei Punkte.</li><li>Wähle „Zum Startbildschirm hinzufügen“.</li><li>Bestätige mit „Hinzufügen“. Fragt Chrome nach „Installieren“ oder „Verknüpfung“, nimm „Verknüpfung“.</li></ol>
+  <button type="button" id="inst" hidden>Karti jetzt installieren</button>
+  <p id="fertig" hidden>Fertig. Karti liegt jetzt auf deinem Startbildschirm oder in deiner App-Übersicht.</p>
+  <div id="weg"><p>Erscheint kein gelber Knopf, geht es so:</p>
+  <ol><li>Tippe oben rechts auf die drei Punkte. Steht dort „In Chrome öffnen“, tippe zuerst darauf.</li><li>Wähle „Zum Startbildschirm hinzufügen“ oder „App installieren“.</li><li>Fragt Chrome nach, nimm <b>„Installieren“</b>.</li></ol></div>
   <button type="button" id="auf">Kartenbestand öffnen</button>
  </div>
 </main>
-<script src="start.js" integrity="sha384-F6rufrjawctf1/dZSuYDotXPZbtQ+726GaYSX8mEyAlOvtc/BkCX8oF3XIZgWLZN"></script>
+<script src="start.js" integrity="sha384-mHnxLJ3Thd9NNPr7mIzfdN6zBHpjYiNH8DU7fO6wHpPf0AAjMG7J+s5p20LXmlml"></script>
 </body>
 </html>
