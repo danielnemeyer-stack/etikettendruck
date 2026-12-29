@@ -7,5 +7,5 @@ h1{font-size:22px;margin:0}
 #labels{display:grid;gap:12px}canvas{width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
 #msg{min-height:3em;margin:14px 0}#msg.err{color:light-dark(#c8102e,#ff5a6e);font-weight:600}#msg.ok{color:light-dark(#0f7a3d,#4cd38a);font-weight:700}
 button{width:100%;min-height:56px;border:0;border-radius:14px;background:#ffd84a;color:#101418;font:700 18px/1.2 system-ui,sans-serif}button:disabled{opacity:.55}
-#back{margin-top:12px;background:none;color:var(--ink);border:1px solid var(--line)}
+#back,#copy,#inst{margin-top:12px;background:none;color:var(--ink);border:1px solid var(--line)}
 button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}

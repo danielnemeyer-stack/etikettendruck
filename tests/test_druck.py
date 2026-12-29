@@ -13,7 +13,8 @@ s = (W / 'druck.js').read_text(); s, c = re.subn(r"x:'[\w-]{43}',y:'[\w-]{43}'",
 sri = lambda f: 'sha384-' + base64.b64encode(hashlib.sha384(f.read_bytes()).digest()).decode()
 h = (W / 'index.html').read_text()
 for f in ('druck.css', 'druck.js', 'vendor/niimbot.js'): assert sri(SRC / f) in h, 'Prüfsumme veraltet: ' + f
-(W / 'index.html').write_text(h.replace(sri(SRC / 'druck.js'), sri(W / 'druck.js')))
+neu = lambda t: t.replace(sri(SRC / 'druck.js'), sri(W / 'druck.js')); (W / 'index.html').write_text(neu(h)); hd = (W / 'druck/index.html').read_text(); (W / 'druck/index.html').write_text(neu(hd))
+assert hd.replace('../', '').replace(" manifest-src 'self';", '').replace('<link rel="manifest" href="manifest.webmanifest">\n', '') == h, 'druck/index.html weicht von index.html ab'
 class H(http.server.SimpleHTTPRequestHandler):
     log = []
     def log_message(self, *a): H.log.append(self.requestline)
@@ -113,6 +114,56 @@ def t(b):
     P = Page(b, link(pack(bild()))); P.p.wait_for_timeout(500); assert not P.p.evaluate('__p.asked||0'); P.p.evaluate('__p.deny=1'); assert 'Kein Drucker' in P.druck(300) and not P.p.evaluate('__p.cmds.length') and P.p.is_enabled('#go')
     P = Page(b, link(pack(bild())), id=4096); m = P.druck(); assert 'kein NIIMBOT B1 Pro' in m and 1 not in P.p.evaluate('__p.cmds'), (m, P.p.evaluate('__p.cmds'))
     P = Page(b, link(pack(bild())), dead='true'); P.p.evaluate('Niimbot.PAGE_ACK_MS=300'); assert 'nicht bestätigt' in P.druck(3500), P.msg()
+OHNE = "Object.defineProperty(navigator,'bluetooth',{value:undefined});window.__cl='';window.__pr='granted';Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>{window.__cl=t},readText:async()=>{if(window.__nein)throw new DOMException('x','NotAllowedError');return window.__cl}}});navigator.permissions.query=async()=>({state:window.__pr});"
+MIT = BT % (4097, 'false') + ';' + OHNE.split(';', 1)[1]
+def auf(b, h='', app=False, js=OHNE, ua=None):
+    c = b.new_context(viewport=dict(width=390, height=800), **({'user_agent': ua} if ua else {})); c.add_init_script('window.__pwn=0;' + js); p = c.new_page(); p.goto(URL + ('druck/' if app else '') + h); p.wait_for_timeout(300); return p
+sicht = lambda p: p.evaluate("[...document.querySelectorAll('button')].filter(b=>!b.hidden).map(b=>b.id)")
+ANDROID = 'Mozilla/5.0 (Android 16; Mobile; rv:149.0) Gecko/149.0 Firefox/149.0'
+@test('Ohne Bluetooth: Weitergabe nur für geprüfte Etiketten, Link führt unverändert zur Druck-App')
+def t(b):
+    l = link(pack(bild())); p = auf(b, l); assert sicht(p) == ['chrome', 'copy', 'back'] and p.inner_text('#chrome') == 'In der Druck-App öffnen', sicht(p); assert p.url == URL
+    p.click('#copy'); assert p.evaluate('__cl') == URL + 'druck/' + l and 'kopiert' in p.inner_text('#msg')
+    p.evaluate("__cl=''"); p.click('#chrome'); p.wait_for_timeout(500); assert p.evaluate('__cl') == URL + 'druck/' + l and p.url == URL and p.locator('canvas').count() == 1
+    d = pack(bild())
+    for x in (link(d, sign(d, FREMD)), link(pack(bild(), t=time.time() - 25 * 3600)), '#v1.x', ''): p = auf(b, x); assert sicht(p) == [], x[:20]
+    for a in (False, True):
+        p = auf(b, l, app=a, ua=ANDROID); assert p.inner_text('#chrome') == 'In Chrome öffnen'; cd = p.context.new_cdp_session(p); cd.send('Page.enable'); z = []; cd.on('Page.frameRequestedNavigation', lambda e: z.append(e['url'])); cd.on('Page.frameScheduledNavigation', lambda e: z.append(e['url'])); p.click('#chrome'); p.wait_for_timeout(400)
+        assert z and z[0] == 'intent' + URL[4:] + 'druck/' + l + '#Intent;scheme=https;package=com.android.chrome;end', z; assert p.locator('canvas').count() == 1
+    d = pack(bytes(R.randrange(256) for _ in range(ONE)), t=time.time()); p = auf(b, link(d), ua=ANDROID); assert ('chrome' in sicht(p)) == (len(link(d)) <= 24000)
+@test('Druck-App: holt das Etikett ab, prüft es genauso und druckt es unverändert')
+def t(b):
+    x = bild(); g = URL + 'druck/' + link(pack(x)); d = pack(bild())
+    p = auf(b, app=True, js=MIT); assert sicht(p) == ['hol'] and not p.evaluate('__p.asked||0'); p.evaluate('t=>{__cl=t}', g); p.wait_for_timeout(200); assert p.locator('canvas').count() == 0, 'liest ohne Aufruf'
+    for ruf in ('#web%2Betikett%3Ahol', '#web+etikett:hol'):
+        p.evaluate('h=>{location.hash=h}', ruf); p.wait_for_timeout(400); assert p.locator('canvas').count() == 1 and sicht(p) == ['go'] and p.url == URL + 'druck/', sicht(p)
+    p.click('#go'); p.wait_for_timeout(1000); assert 'Fertig' in p.inner_text('#msg'); assert [base64.b64decode(v) for v in p.evaluate('__p.pages')] == [x]
+    p = auf(b, app=True, js=MIT + "window.__pr='prompt';"); p.evaluate('t=>{__cl=t}', g); p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(300); assert p.locator('canvas').count() == 0; p.click('#hol'); p.wait_for_timeout(300); assert sicht(p) == ['go']
+    p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(200); p.evaluate('__nein=1'); p.click('#hol'); assert 'Erlaube' in p.inner_text('#msg')
+    for z in ('', 'geheimes Passwort', 'javascript:window.__pwn=1', '<img src=x onerror=window.__pwn=1>', 'https://evil.example/', 'https://evil.example/#v1.<b>.x', link(pack(x)), g + '\nx', 'x ' + g, 'A' * 5_000_000, URL + 'druck/' + link(d, sign(d, FREMD)), URL + 'druck/' + link(pack(x, t=time.time() - 25 * 3600)), URL + 'druck/' + link(pack(x, back=b'https://evil.example/'))):
+        p = auf(b, app=True, js=MIT); p.evaluate('t=>{__cl=t}', z); p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(250); m = p.inner_text('#msg'); assert sicht(p) == ['hol'] and p.locator('canvas').count() == 0 and p.evaluate('[__pwn,__p.asked||0]') == [0, 0] and p.get_attribute('#msg', 'class') == 'err', z[:40]; assert not z or z[:12] not in m or z[:5] == 'https', m
+    for z in ('#web%2Betikett%3A<img src=x onerror=window.__pwn=1>', '#web%2Betikett%3A' + link(pack(x))[1:]): p = auf(b, z, app=True, js=MIT); assert p.locator('canvas').count() == 0 and p.evaluate('__pwn') == 0
+    p = auf(b, '#web%2Betikett%3Ahol', js=MIT); assert sicht(p) == [], 'nur die Druck-App liest die Zwischenablage'
+@test('Druck-App: läuft ein Druck, unterbricht ihn kein neuer Aufruf')
+def t(b):
+    x = bild(); p = auf(b, link(pack(x)), app=True, js=MIT); p.evaluate("__cl='x';document.querySelector('#go').click();location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(1000); assert 'Fertig' in p.inner_text('#msg') and len(p.evaluate('__p.pages')) == 1 and p.url == URL + 'druck/'
+@test('Druck-App: installierbar, Aufruf web+etikett angemeldet, Installationsknopf nur dort')
+def t(b):
+    p = auf(b, app=True, js=MIT); c = p.context.new_cdp_session(p); m = c.send('Page.getAppManifest'); assert not m['errors'], m['errors']; j = json.loads(m['data']); assert j['protocol_handlers'] == [{'protocol': 'web+etikett', 'url': './#%s'}]; ph = m.get('manifest', {}).get('protocolHandlers'); assert ph is None or ph[0]['url'] == URL + 'druck/#%s', ph; f = [x['errorId'] for x in c.send('Page.getInstallabilityErrors')['installabilityErrors']]; assert set(f) <= {'in-incognito'}, f
+    E = "dispatchEvent(Object.assign(new Event('beforeinstallprompt',{cancelable:true}),{prompt:async()=>{window.__inst=1}}))"; p.evaluate(E); p.click('#inst'); assert p.evaluate('__inst') == 1 and 'inst' not in sicht(p)
+    p = auf(b, js=MIT); p.evaluate(E); assert 'inst' not in sicht(p); p = auf(b, app=True, js=MIT, ua=ANDROID); p.evaluate(E); assert 'inst' not in sicht(p)
+@test('Echter Firefox: Seite bleibt stehen, auch wenn die Druck-App fehlt, Link liegt in der Zwischenablage')
+def t(b):
+    if not os.environ.get('FIREFOX'): print('       übersprungen: FIREFOX und GECKO (geckodriver) nicht gesetzt'); return
+    from selenium import webdriver; from selenium.webdriver.common.by import By; from selenium.webdriver.common.keys import Keys
+    o = webdriver.FirefoxOptions(); o.binary_location = os.environ['FIREFOX']; o.add_argument('-headless'); f = webdriver.Firefox(options=o, service=webdriver.FirefoxService(os.environ['GECKO']))
+    try:
+        l = link(pack(bild())); f.get(URL + l); time.sleep(1); k = lambda: [x.get_attribute('id') for x in f.find_elements(By.TAG_NAME, 'button') if x.is_displayed()]; msg = lambda: f.find_element(By.ID, 'msg').text
+        assert k() == ['chrome', 'copy', 'back'], (k(), msg()); f.find_element(By.ID, 'chrome').click(); time.sleep(1.5); assert f.current_url == URL and len(f.window_handles) == 1 and f.find_elements(By.TAG_NAME, 'canvas') and 'Passiert nichts' in msg(), (f.current_url, msg())
+        if os.environ.get('BILD'): f.save_screenshot(os.environ['BILD'])
+        (W / 'feld.html').write_text('<textarea></textarea>'); f.get(URL + 'feld.html'); q = f.find_element(By.TAG_NAME, 'textarea'); q.click(); q.send_keys(Keys.CONTROL, 'v'); time.sleep(.3); assert q.get_property('value') == URL + 'druck/' + l, q.get_property('value')[:80]
+        f.get(URL + 'druck/' + l); time.sleep(1); assert k() == ['chrome', 'copy'], k(); print('       Firefox', f.capabilities['browserVersion'])
+    finally: f.quit()
 if __name__ == '__main__':
     with sync_playwright() as p:
         b = p.chromium.launch()

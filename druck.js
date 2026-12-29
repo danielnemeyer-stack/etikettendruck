@@ -5,14 +5,19 @@
      v1.<Daten>.<Unterschrift>   Daten = Version, Format, Anzahl, Zeit (4 Byte), Rückweg (Länge, Text), gepackte Schwarz-Weiß-Punkte
    Geprüft wird in dieser Reihenfolge: Form und Länge, Unterschrift (ECDSA P-256), Format, Anzahl, Zeit, genaue Größe.
    Erst danach wird etwas angezeigt. Es sind nur Bildpunkte, kein Code. Der Rückweg darf nur auf ein
-   Artefakt bei claude.ai zeigen und wird nie angezeigt. */
+   Artefakt bei claude.ai zeigen und wird nie angezeigt.
+   Browser ohne Bluetooth (Firefox): Ein schon geprüftes Etikett lässt sich an Chrome weitergeben. Android: Verweis, der Chrome öffnet.
+   Computer: Link in die Zwischenablage, dann startet web+etikett: die installierte Druck-App (Ordner druck/). Sie holt den Link dort ab
+   und prüft ihn genauso von vorn. Im Aufruf selbst stehen keine Daten. */
 (()=>{
 const PUB={kty:'EC',crv:'P-256',x:'3KkjPrfik8ELI3tHgl7VVK0t6DjTOge96K2EMYas2p8',y:'EebcdwVoad_2K4MBigbs51QuzLlMXQADVKNp86gRURM'};
 const SIZES={1:{w_px:576,h_px:354,dpi:300,name:'50 × 30 mm'},2:{w_px:472,h_px:354,dpi:300,name:'40 × 30 mm'}};
 const MODEL={name_prefixes:['B1'],task:'v4',density:3,label_type:1,speed:1};
+const APP=/\/druck\/$/.test(location.pathname),ZIEL=new URL(APP?'./':'druck/',location.origin+location.pathname).href,DROID=/Android/.test(navigator.userAgent),INTENT=24000;
 const MAX=10,MAXLEN=200000,HOURS=24;
 const $=i=>document.getElementById(i),say=(t,k)=>{$('msg').textContent=t;$('msg').className=k||''};
-let job=null,busy=false;
+const ENDE=' Es geht zurück …';let job=null,busy=false,inst=null;
+const hide=()=>{for(const i of ['go','back','chrome','copy','hol'])$(i).hidden=true};
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 class Refuse extends Error{}
 /* Entpacken mit harter Obergrenze, damit niemand mit einer winzigen Datei den Speicher füllt */
@@ -44,15 +49,55 @@ function paint({size,bits,one,st,n}){
 }
 const WHY={Zeit:'Dieser Drucklink ist abgelaufen. Tippe im Kartenbestand noch einmal auf „Direkt drucken“.'};
 async function load(){
-  if(busy)return;const h=location.hash;job=null;$('go').hidden=$('back').hidden=true;$('labels').replaceChildren();
+  const h=location.hash;
   if(h)history.replaceState(null,'',location.pathname);           /* Daten sofort aus Adresszeile und Verlauf nehmen */
-  if(!h){say('Hier gibt es nichts einzugeben. Etiketten kommen nur aus dem Kartenbestand.');return}
+  if(busy)return;
+  if(APP&&(!h||/^#web(%2B|\+)etikett(%3A|:)/i.test(h))){leer();if(h)abholen();return}
+  if(!h){leer();return}
+  await zeig(h);
+}
+function leer(){job=null;hide();$('labels').replaceChildren();
+  if(APP&&Niimbot.isSupported()){$('hol').hidden=false;say('Bereit. Tippe in Firefox auf „In der Druck-App öffnen“, dann hier auf „Etikett abholen“.')}
+  else say('Hier gibt es nichts einzugeben. Etiketten kommen nur aus dem Kartenbestand.')}
+async function zeig(h){
+  job=null;hide();$('labels').replaceChildren();
   try{
     if(top!==self)throw new Refuse('Rahmen');
-    const j=await open(h);j.list=paint(j);job=j;$('back').hidden=false;$('back').textContent=/#karte-/.test(j.back)?'Zurück zur Karte':'Zurück zum Kartenbestand';$('labels').replaceChildren(...j.list);$('go').hidden=false;button();
-    if(!Niimbot.isSupported())say('Dieser Browser kann kein Bluetooth. Öffne den Link in Chrome.','err');else say('Format '+j.size.name+'. Drucker einschalten, dann tippen.');
+    const j=await open(h);j.list=paint(j);j.h=h;job=j;$('back').hidden=APP;$('back').textContent=/#karte-/.test(j.back)?'Zurück zur Karte':'Zurück zum Kartenbestand';$('labels').replaceChildren(...j.list);
+    if(Niimbot.isSupported()){$('go').hidden=false;button();say('Format '+j.size.name+'. Drucker einschalten, dann tippen.')}else weiter();
   }catch(e){say(WHY[e instanceof Refuse?e.message:'']||'Abgelehnt: Dieses Etikett stammt nicht aus dem Kartenbestand oder wurde verändert.','err')}
 }
+/* ---------- Weitergabe an Chrome ---------- */
+function weiter(){
+  $('copy').hidden=false;$('chrome').hidden=DROID&&job.h.length>INTENT;$('chrome').textContent=DROID?'In Chrome öffnen':'In der Druck-App öffnen';
+  say('Dieser Browser kann kein Bluetooth. '+(DROID?($('chrome').hidden?'Kopiere den Link und füge ihn in Chrome ein.':'Gedruckt wird in Chrome.'):'Gedruckt wird in der Druck-App. Noch nicht eingerichtet? Link kopieren, in Chrome einfügen und dort einmal „Druck-App installieren“ wählen.'));
+}
+async function kopie(){try{await navigator.clipboard.writeText(ZIEL+job.h);return true}catch(e){say('Der Link konnte nicht kopiert werden. Tippe noch einmal.','err');return false}}
+$('copy').addEventListener('click',async()=>{if(job&&await kopie())say('Link kopiert. Füge ihn in Chrome in die Adresszeile ein.','ok')});
+$('chrome').addEventListener('click',async()=>{
+  if(!job)return;
+  /* ohne Ersatzadresse, sonst lädt Firefox diese selbst, statt Chrome zu öffnen */
+  if(DROID){location.href='intent'+(ZIEL+job.h).replace(/^https?/,'')+'#Intent;scheme=https;package=com.android.chrome;end';return}
+  if(!await kopie())return;
+  say('Die Druck-App öffnet sich. Passiert nichts? Dann ist sie noch nicht eingerichtet: Der Link ist schon kopiert, füge ihn in Chrome ein und wähle dort „Druck-App installieren“.');
+  location.href='web+etikett:hol';
+});
+/* Zwischenablage: Text wird nie angezeigt oder behalten, nur ein unterschriebenes Etikett kommt durch die Prüfung */
+async function holen(){
+  if(busy)return;let t='';
+  try{t=(await navigator.clipboard.readText()).trim()}catch(e){say('Erlaube der Druck-App den Zugriff auf die Zwischenablage und tippe noch einmal.','err');return}
+  if(!t.startsWith(ZIEL+'#v1.')||t.length>MAXLEN+300){say('In der Zwischenablage liegt kein Etikett. Tippe in Firefox noch einmal auf „In der Druck-App öffnen“.','err');return}
+  await zeig(t.slice(ZIEL.length));if(!job)$('hol').hidden=false;
+}
+async function abholen(){
+  try{if((await navigator.permissions.query({name:'clipboard-read'})).state!=='granted')return}catch(e){return}
+  if(document.hasFocus())holen();else addEventListener('focus',()=>holen(),{once:true});
+}
+$('hol').addEventListener('click',holen);
+/* Einmal in Chrome am Computer einrichten */
+addEventListener('beforeinstallprompt',e=>{if(!APP||DROID)return;e.preventDefault();inst=e;$('inst').hidden=false});
+addEventListener('appinstalled',()=>{$('inst').hidden=true});
+$('inst').addEventListener('click',()=>{const e=inst;inst=null;$('inst').hidden=true;if(e)e.prompt()});
 function button(){const b=$('go');b.disabled=busy||!job||!Niimbot.isSupported();b.textContent=busy?'Druckt …':job&&job.n>1?job.n+' Etiketten drucken':'Etikett drucken'}
 const errText=e=>{const t=String(e&&e.message||e);
   if(e&&e.name==='NotFoundError')return 'Kein Drucker ausgewählt. Bluetooth und Standort einschalten, NIIMBOT-App schließen und noch einmal tippen.';
@@ -60,13 +105,13 @@ const errText=e=>{const t=String(e&&e.message||e);
   if(/acknowledged|counter|stalled/i.test(t))return 'Der Drucker hat den Druck nicht bestätigt. Sieh nach, ob das Etikett vollständig ist, bevor du noch einmal druckst.';
   return 'Verbindung fehlgeschlagen. Drucker einschalten, NIIMBOT-App schließen und noch einmal versuchen.'};
 $('go').addEventListener('click',async()=>{
-  if(busy||!job)return;busy=true;button();say('Verbinde mit dem Drucker …');
+  if(busy||!job)return;busy=true;const f=job;button();say('Verbinde mit dem Drucker …');
   try{
     const o={model:MODEL,size:job.size,onProgress:()=>say('Druckt …')};
     if(job.n===1)await Niimbot.printImage(job.list[0],o);else await Niimbot.printBatch(job.list,o);
-    say(job.n>1?'Fertig: '+job.n+' Etiketten gedruckt. Es geht zurück …':'Fertig, Etikett gedruckt. Es geht zurück …','ok');
+    say(job.n>1?'Fertig: '+job.n+' Etiketten gedruckt.'+ENDE:'Fertig, Etikett gedruckt.'+ENDE,'ok');
     setTimeout(()=>window.close(),1200);   /* zurück in die App; darf der Tab sich nicht schließen, bleibt der Knopf */
-    setTimeout(()=>{if(!busy)say('Fertig gedruckt.','ok')},2200);
+    setTimeout(()=>{if(!busy&&job===f)say(APP?'Fertig gedruckt. Du kannst zu Firefox zurück.':'Fertig gedruckt.','ok')},2200);
   }catch(e){console.error(e);say(errText(e),'err')}
   busy=false;button();
 });
