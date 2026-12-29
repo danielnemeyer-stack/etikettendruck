@@ -1,0 +1,70 @@
+'use strict';
+/* Etikettendruck: nimmt Etiketten nur aus dem Kartenbestand des Besitzers an und druckt sie per Bluetooth auf einem NIIMBOT B1 Pro.
+   Es gibt keine Eingabefelder, keinen Server, keinen Speicher und keine Netzwerkzugriffe.
+   Die Daten stehen hinter dem # der Adresse, das der Browser nie an einen Server schickt:
+     v1.<Daten>.<Unterschrift>   Daten = Version, Format, Anzahl, Zeit (4 Byte), gepackte Schwarz-Weiß-Punkte
+   Geprüft wird in dieser Reihenfolge: Form und Länge, Unterschrift (ECDSA P-256), Format, Anzahl, Zeit, genaue Größe.
+   Erst danach wird etwas angezeigt. Es sind nur Bildpunkte, kein Text und kein Code. */
+(()=>{
+const PUB={kty:'EC',crv:'P-256',x:'3KkjPrfik8ELI3tHgl7VVK0t6DjTOge96K2EMYas2p8',y:'EebcdwVoad_2K4MBigbs51QuzLlMXQADVKNp86gRURM'};
+const SIZES={1:{w_px:576,h_px:354,dpi:300,name:'50 × 30 mm'},2:{w_px:472,h_px:354,dpi:300,name:'40 × 30 mm'}};
+const MODEL={name_prefixes:['B1'],task:'v4',density:3,label_type:1,speed:1};
+const MAX=10,MAXLEN=200000,HOURS=24;
+const $=i=>document.getElementById(i),say=(t,k)=>{$('msg').textContent=t;$('msg').className=k||''};
+let job=null,busy=false;
+const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+class Refuse extends Error{}
+/* Entpacken mit harter Obergrenze, damit niemand mit einer winzigen Datei den Speicher füllt */
+async function inflate(u,want){
+  const r=new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(),out=new Uint8Array(want);let n=0;
+  for(;;){const {done,value}=await r.read();if(done)break;if(n+value.length>want){r.cancel().catch(()=>{});throw new Refuse('Größe')}out.set(value,n);n+=value.length}
+  if(n!==want)throw new Refuse('Größe');return out;
+}
+async function open(h){
+  if(h.length>MAXLEN)throw new Refuse('Länge');
+  const m=/^#v1\.([A-Za-z0-9_-]{16,})\.([A-Za-z0-9_-]{86})$/.exec(h);if(!m)throw new Refuse('Form');
+  const d=bytes(m[1]),sig=bytes(m[2]);if(sig.length!==64)throw new Refuse('Unterschrift');
+  const key=await crypto.subtle.importKey('jwk',PUB,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,sig,d))throw new Refuse('Unterschrift');
+  const size=Object.hasOwn(SIZES,d[1])?SIZES[d[1]]:null,n=d[2];if(d[0]!==1||!size||n<1||n>MAX)throw new Refuse('Format');
+  const age=Date.now()/1000-new DataView(d.buffer).getUint32(3);if(age>HOURS*3600||age<-600)throw new Refuse('Zeit');
+  const st=size.w_px/8,one=st*size.h_px,bits=await inflate(d.subarray(7),one*n);
+  return {size,bits,one,st,n};
+}
+function paint({size,bits,one,st,n}){
+  const list=[];
+  for(let i=0;i<n;i++){
+    const c=document.createElement('canvas');c.width=size.w_px;c.height=size.h_px;const x=c.getContext('2d'),im=x.createImageData(c.width,c.height),p=im.data;
+    for(let y=0,o=0;y<c.height;y++)for(let a=0;a<c.width;a++,o+=4){const v=bits[i*one+y*st+(a>>3)]>>(7-(a&7))&1?0:255;p[o]=p[o+1]=p[o+2]=v;p[o+3]=255}
+    x.putImageData(im,0,0);c.setAttribute('role','img');c.setAttribute('aria-label','Etikett '+(i+1)+' von '+n);list.push(c);
+  }
+  return list;
+}
+const WHY={Zeit:'Dieser Drucklink ist abgelaufen. Tippe im Kartenbestand noch einmal auf „Direkt drucken“.'};
+async function load(){
+  if(busy)return;const h=location.hash;job=null;$('go').hidden=true;$('labels').replaceChildren();
+  if(h)history.replaceState(null,'',location.pathname);           /* Daten sofort aus Adresszeile und Verlauf nehmen */
+  if(!h){say('Hier gibt es nichts einzugeben. Etiketten kommen nur aus dem Kartenbestand.');return}
+  try{
+    if(top!==self)throw new Refuse('Rahmen');
+    const j=await open(h);j.list=paint(j);job=j;$('labels').replaceChildren(...j.list);$('go').hidden=false;button();
+    if(!Niimbot.isSupported())say('Dieser Browser kann kein Bluetooth. Öffne den Link in Chrome.','err');else say('Format '+j.size.name+'. Drucker einschalten, dann tippen.');
+  }catch(e){say(WHY[e instanceof Refuse?e.message:'']||'Abgelehnt: Dieses Etikett stammt nicht aus dem Kartenbestand oder wurde verändert.','err')}
+}
+function button(){const b=$('go');b.disabled=busy||!job||!Niimbot.isSupported();b.textContent=busy?'Druckt …':job&&job.n>1?job.n+' Etiketten drucken':'Etikett drucken'}
+const errText=e=>{const t=String(e&&e.message||e);
+  if(e&&e.name==='NotFoundError')return 'Kein Drucker ausgewählt. Bluetooth und Standort einschalten, NIIMBOT-App schließen und noch einmal tippen.';
+  if(/dpi|task/.test(t))return 'Das ist kein NIIMBOT B1 Pro. Es wurde nichts gedruckt.';
+  if(/acknowledged|counter|stalled/i.test(t))return 'Der Drucker hat den Druck nicht bestätigt. Sieh nach, ob das Etikett vollständig ist, bevor du noch einmal druckst.';
+  return 'Verbindung fehlgeschlagen. Drucker einschalten, NIIMBOT-App schließen und noch einmal versuchen.'};
+$('go').addEventListener('click',async()=>{
+  if(busy||!job)return;busy=true;button();say('Verbinde mit dem Drucker …');
+  try{
+    const o={model:MODEL,size:job.size,onProgress:()=>say('Druckt …')};
+    if(job.n===1)await Niimbot.printImage(job.list[0],o);else await Niimbot.printBatch(job.list,o);
+    say(job.n>1?'Fertig: '+job.n+' Etiketten gedruckt.':'Fertig, Etikett gedruckt.','ok');
+  }catch(e){console.error(e);say(errText(e),'err')}
+  busy=false;button();
+});
+addEventListener('hashchange',load);load();
+})();
