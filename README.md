@@ -12,3 +12,5 @@ Kleine Webseite, die Etiketten per Bluetooth auf einem NIIMBOT B1 Pro druckt. Si
 Braucht Chrome (Android oder Computer). Tests: `python3 tests/test_druck.py`
 
 Bluetooth-Treiber: [niimbot-web-bluetooth](https://github.com/iscarelli/niimbot-web-bluetooth) 2.7.0, MIT-Lizenz, eine Zeile geändert (kein Laden aus dem Netz). Kein Produkt von NIIMBOT.
+
+`app/` ist eine Startseite nur für das Symbol auf dem Startbildschirm. Sie leitet zu genau einer Adresse weiter, deren Kennung hier nur als Prüfsumme steht.

@@ -95,6 +95,14 @@ def t(b):
 @test('In fremde Seiten eingebettet: zeigt und druckt nichts')
 def t(b):
     c = b.new_context(); p = c.new_page(); p.set_content(f'<iframe src="{URL}{link(pack(bild()))}" width=400 height=600></iframe>'); p.wait_for_timeout(500); f = p.frames[1]; assert f.evaluate("[document.querySelectorAll('canvas').length,document.querySelector('#go').hidden]") == [0, True]
+@test('Startseite: leitet nur mit passender Kennung weiter, Einrichtung speichert die richtige Adresse')
+def t(b):
+    ID = 'Abc123Abc123Abc123'; j = (W / 'app/start.js').read_text(); k = re.sub(r"SHA='[0-9a-f]{64}'", "SHA='" + hashlib.sha256(ID.encode()).hexdigest() + "'", j); assert k != j; (W / 'app/start.js').write_text(k); h = (SRC / 'app/index.html').read_text(); assert sri(SRC / 'app/start.js') in h and sri(SRC / 'app/start.css') in h; (W / 'app/index.html').write_text(h.replace(sri(SRC / 'app/start.js'), sri(W / 'app/start.js')))
+    def auf(x):
+        c = b.new_context(viewport=dict(width=390, height=800)); p = c.new_page(); p.route('https://claude.ai/**', lambda r: r.fulfill(body='App')); p.goto(URL + 'app/' + x); p.wait_for_timeout(500); return p
+    assert auf('#' + ID).url == 'https://claude.ai/artifact/' + ID
+    for x in ('', '#', '#Abc123Abc123Abc124', '#https://evil.example', '#//evil.example', '#javascript:alert(1)', '#' + ID + '/../x', '#<img src=x>', '?neu', '?neu#Abc123Abc123Abc124', '?u=https://evil.example#x'): p = auf(x); assert p.url.startswith(URL) and 'nur den Kartenbestand' in p.inner_text('#msg') and not p.is_visible('#neu'), x
+    p = auf('?neu#' + ID); assert p.url == URL + 'app/#' + ID and p.is_visible('#neu') and p.title() == 'Kartenbestand' and p.locator('input,form,textarea').count() == 0; p.click('#auf'); p.wait_for_url('https://claude.ai/artifact/' + ID, timeout=3000)
 @test('Drucker: ohne Tipp keine Verbindung, falsches Modell und Abbruch drucken nicht, Fehler werden gemeldet')
 def t(b):
     P = Page(b, link(pack(bild()))); P.p.wait_for_timeout(500); assert not P.p.evaluate('__p.asked||0'); P.p.evaluate('__p.deny=1'); assert 'Kein Drucker' in P.druck(300) and not P.p.evaluate('__p.cmds.length') and P.p.is_enabled('#go')
