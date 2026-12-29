@@ -136,14 +136,23 @@ def t(b):
     x = bild(); g = URL + 'druck/' + link(pack(x)); d = pack(bild())
     p = auf(b, app=True, js=MIT); assert sicht(p) == ['hol'] and not p.evaluate('__p.asked||0'); p.evaluate('t=>{__cl=t}', g); p.wait_for_timeout(200); assert p.locator('canvas').count() == 0, 'liest ohne Aufruf'
     for ruf in ('#web%2Betikett%3Ahol', '#web+etikett:hol'):
-        p.evaluate('h=>{location.hash=h}', ruf); p.wait_for_timeout(400); assert p.locator('canvas').count() == 1 and sicht(p) == ['go'] and p.url == URL + 'druck/', sicht(p)
+        p.evaluate('t=>{__cl=t}', g); p.evaluate('h=>{location.hash=h}', ruf); p.wait_for_timeout(400); assert p.locator('canvas').count() == 1 and sicht(p) == ['go'] and p.url == URL + 'druck/', sicht(p)
     p.click('#go'); p.wait_for_timeout(1000); assert 'Fertig' in p.inner_text('#msg'); assert [base64.b64decode(v) for v in p.evaluate('__p.pages')] == [x]
     p = auf(b, app=True, js=MIT + "window.__pr='prompt';"); p.evaluate('t=>{__cl=t}', g); p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(300); assert p.locator('canvas').count() == 0; p.click('#hol'); p.wait_for_timeout(300); assert sicht(p) == ['go']
     p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(200); p.evaluate('__nein=1'); p.click('#hol'); assert 'Erlaube' in p.inner_text('#msg')
+    p = auf(b, app=True, js=MIT); p.evaluate('t=>{__cl=t}', g); p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(300); assert p.evaluate('__cl') == '', 'Druckauftrag bleibt liegen'
+    p = auf(b, app=True, js=MIT); p.evaluate("__cl='privat';location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(300); assert p.evaluate('__cl') == 'privat', 'fremder Inhalt gelöscht'
     for z in ('', 'geheimes Passwort', 'javascript:window.__pwn=1', '<img src=x onerror=window.__pwn=1>', 'https://evil.example/', 'https://evil.example/#v1.<b>.x', link(pack(x)), g + '\nx', 'x ' + g, 'A' * 5_000_000, URL + 'druck/' + link(d, sign(d, FREMD)), URL + 'druck/' + link(pack(x, t=time.time() - 25 * 3600)), URL + 'druck/' + link(pack(x, back=b'https://evil.example/'))):
         p = auf(b, app=True, js=MIT); p.evaluate('t=>{__cl=t}', z); p.evaluate("location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(250); m = p.inner_text('#msg'); assert sicht(p) == ['hol'] and p.locator('canvas').count() == 0 and p.evaluate('[__pwn,__p.asked||0]') == [0, 0] and p.get_attribute('#msg', 'class') == 'err', z[:40]; assert not z or z[:12] not in m or z[:5] == 'https', m
     for z in ('#web%2Betikett%3A<img src=x onerror=window.__pwn=1>', '#web%2Betikett%3A' + link(pack(x))[1:]): p = auf(b, z, app=True, js=MIT); assert p.locator('canvas').count() == 0 and p.evaluate('__pwn') == 0
     p = auf(b, '#web%2Betikett%3Ahol', js=MIT); assert sicht(p) == [], 'nur die Druck-App liest die Zwischenablage'
+@test('Druck-App in fremde Seite eingebettet: liest die Zwischenablage nie, auch nicht bei erzwungenem Klick')
+def t(b):
+    c = b.new_context(); c.add_init_script(MIT + "window.__les=0;navigator.clipboard.readText=async()=>{window.__les++;return ''};"); p = c.new_page(); p.set_content(f'<iframe allow="clipboard-read;clipboard-write;bluetooth" src="{URL}druck/#web%2Betikett%3Ahol" width=400 height=600></iframe>'); p.wait_for_timeout(500); f = p.frames[1]
+    assert f.evaluate("[...document.querySelectorAll('button')].every(b=>b.hidden)"); f.evaluate("document.querySelector('#hol').click()"); p.wait_for_timeout(200); assert f.evaluate('__les') == 0
+@test('Weitergabe: Aufruf der Druck-App enthält keine Daten, Android-Verweis nennt Chrome fest')
+def t(b):
+    q = (W / 'druck.js').read_text(); assert re.findall(r"'web\+etikett:[^']*'", q) == ["'web+etikett:hol'"] and "package=com.android.chrome;end'" in q and 'browser_fallback_url' not in q; assert set(re.findall(r'clipboard\.(\w+)\(([^)]*)\)', q)) == {('writeText', 'ZIEL+job.h'), ('writeText', "''"), ('readText', '')}
 @test('Druck-App: läuft ein Druck, unterbricht ihn kein neuer Aufruf')
 def t(b):
     x = bild(); p = auf(b, link(pack(x)), app=True, js=MIT); p.evaluate("__cl='x';document.querySelector('#go').click();location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(1000); assert 'Fertig' in p.inner_text('#msg') and len(p.evaluate('__p.pages')) == 1 and p.url == URL + 'druck/'

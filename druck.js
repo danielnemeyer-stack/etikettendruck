@@ -16,7 +16,7 @@ const MODEL={name_prefixes:['B1'],task:'v4',density:3,label_type:1,speed:1};
 const APP=/\/druck\/$/.test(location.pathname),ZIEL=new URL(APP?'./':'druck/',location.origin+location.pathname).href,DROID=/Android/.test(navigator.userAgent),INTENT=24000;
 const MAX=10,MAXLEN=200000,HOURS=24;
 const $=i=>document.getElementById(i),say=(t,k)=>{$('msg').textContent=t;$('msg').className=k||''};
-const ENDE=' Es geht zurück …';let job=null,busy=false,inst=null;
+const ENDE=' Es geht zurück …';let job=null,busy=false,inst=null,lauf=0;const FREI=top===self;   /* in fremde Seiten eingebettet: gar nichts tun */
 const hide=()=>{for(const i of ['go','back','chrome','copy','hol'])$(i).hidden=true};
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 class Refuse extends Error{}
@@ -50,22 +50,22 @@ function paint({size,bits,one,st,n}){
 const WHY={Zeit:'Dieser Drucklink ist abgelaufen. Tippe im Kartenbestand noch einmal auf „Direkt drucken“.'};
 async function load(){
   const h=location.hash;
-  if(h)history.replaceState(null,'',location.pathname);           /* Daten sofort aus Adresszeile und Verlauf nehmen */
+  if(h)history.replaceState(null,'',location.pathname);           /* Daten sofort aus der Adresszeile nehmen. Chrome behält die aufgerufene Adresse trotzdem in seinem Verlauf, Firefox nicht. */
   if(busy)return;
   if(APP&&(!h||/^#web(%2B|\+)etikett(%3A|:)/i.test(h))){leer();if(h)abholen();return}
   if(!h){leer();return}
   await zeig(h);
 }
-function leer(){job=null;hide();$('labels').replaceChildren();
-  if(APP&&Niimbot.isSupported()){$('hol').hidden=false;say('Bereit. Tippe in Firefox auf „In der Druck-App öffnen“, dann hier auf „Etikett abholen“.')}
+function leer(){lauf++;job=null;hide();$('labels').replaceChildren();
+  if(APP&&FREI&&Niimbot.isSupported()){$('hol').hidden=false;say('Bereit. Tippe in Firefox auf „In der Druck-App öffnen“, dann hier auf „Etikett abholen“.')}
   else say('Hier gibt es nichts einzugeben. Etiketten kommen nur aus dem Kartenbestand.')}
 async function zeig(h){
-  job=null;hide();$('labels').replaceChildren();
+  const nr=++lauf;job=null;hide();$('labels').replaceChildren();
   try{
-    if(top!==self)throw new Refuse('Rahmen');
-    const j=await open(h);j.list=paint(j);j.h=h;job=j;$('back').hidden=APP;$('back').textContent=/#karte-/.test(j.back)?'Zurück zur Karte':'Zurück zum Kartenbestand';$('labels').replaceChildren(...j.list);
+    if(!FREI)throw new Refuse('Rahmen');
+    const j=await open(h);if(nr!==lauf)return;j.list=paint(j);j.h=h;job=j;$('back').hidden=APP;$('back').textContent=/#karte-/.test(j.back)?'Zurück zur Karte':'Zurück zum Kartenbestand';$('labels').replaceChildren(...j.list);
     if(Niimbot.isSupported()){$('go').hidden=false;button();say('Format '+j.size.name+'. Drucker einschalten, dann tippen.')}else weiter();
-  }catch(e){say(WHY[e instanceof Refuse?e.message:'']||'Abgelehnt: Dieses Etikett stammt nicht aus dem Kartenbestand oder wurde verändert.','err')}
+  }catch(e){if(nr===lauf)say(WHY[e instanceof Refuse?e.message:'']||'Abgelehnt: Dieses Etikett stammt nicht aus dem Kartenbestand oder wurde verändert.','err')}
 }
 /* ---------- Weitergabe an Chrome ---------- */
 function weiter(){
@@ -84,12 +84,15 @@ $('chrome').addEventListener('click',async()=>{
 });
 /* Zwischenablage: Text wird nie angezeigt oder behalten, nur ein unterschriebenes Etikett kommt durch die Prüfung */
 async function holen(){
-  if(busy)return;let t='';
+  if(busy||!APP||!FREI)return;let t='';
   try{t=(await navigator.clipboard.readText()).trim()}catch(e){say('Erlaube der Druck-App den Zugriff auf die Zwischenablage und tippe noch einmal.','err');return}
+  if(busy)return;
   if(!t.startsWith(ZIEL+'#v1.')||t.length>MAXLEN+300){say('In der Zwischenablage liegt kein Etikett. Tippe in Firefox noch einmal auf „In der Druck-App öffnen“.','err');return}
-  await zeig(t.slice(ZIEL.length));if(!job)$('hol').hidden=false;
+  await zeig(t.slice(ZIEL.length));if(!job){$('hol').hidden=false;return}
+  navigator.clipboard.writeText('').catch(()=>{});   /* abgeholt: Druckauftrag nicht liegen lassen */
 }
 async function abholen(){
+  if(!FREI)return;
   try{if((await navigator.permissions.query({name:'clipboard-read'})).state!=='granted')return}catch(e){return}
   if(document.hasFocus())holen();else addEventListener('focus',()=>holen(),{once:true});
 }
