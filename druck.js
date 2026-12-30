@@ -14,9 +14,10 @@ const PUB={kty:'EC',crv:'P-256',x:'3KkjPrfik8ELI3tHgl7VVK0t6DjTOge96K2EMYas2p8',
 const SIZES={1:{w_px:576,h_px:354,dpi:300,name:'50 × 30 mm'},2:{w_px:472,h_px:354,dpi:300,name:'40 × 30 mm'}};
 const MODEL={name_prefixes:['B1'],task:'v4',density:3,label_type:1,speed:1};
 const APP=/\/druck\/$/.test(location.pathname),ZIEL=new URL(APP?'./':'druck/',location.origin+location.pathname).href,DROID=/Android/.test(navigator.userAgent),INTENT=24000;
-/* Druck-App am Computer: Fenster bleibt offen und merkt sich den einmal gewählten Drucker, solange es offen ist. Nach dem ersten
-   gelungenen Druck druckt sie jedes weitere abgeholte Etikett sofort, aber nur nach derselben Prüfung und nie zweimal denselben Auftrag. */
-const BLEIB=APP&&!DROID;let geraet=null,bereit=false,offen=false,zuletzt='';
+/* Am Computer bleibt die Seite offen und merkt sich den einmal gewählten Drucker, solange sie offen ist. Nach dem ersten gelungenen
+   Druck druckt sie jedes weitere Etikett sofort, aber nur nach derselben Prüfung. Weitere Etiketten kommen aus der Zwischenablage
+   (Druck-App) oder von einem neuen Tab derselben Adresse, der sein Etikett übergibt und sich schließt (siehe „Übergabe“). */
+const BLEIB=!DROID;let geraet=null,bereit=false,offen=false,zuletzt='',fehler=false,reihe=[],dran=false;
 const MAX=10,MAXLEN=200000,HOURS=24;
 const $=i=>document.getElementById(i),say=(t,k)=>{$('msg').textContent=t;$('msg').className=k||''};
 const ENDE=' Es geht zurück …';let job=null,busy=false,inst=null,lauf=0;const FREI=top===self;   /* in fremde Seiten eingebettet: gar nichts tun */
@@ -57,7 +58,8 @@ async function load(){
   if(busy){if(BLEIB&&/^#web(%2B|\+)etikett(%3A|:)/i.test(h))offen=true;return}   /* nach dem laufenden Druck abholen */
   if(APP&&(!h||/^#web(%2B|\+)etikett(%3A|:)/i.test(h))){leer();if(h)abholen();return}
   if(!h){leer();return}
-  await zeig(h);
+  if(bereit&&BLEIB){annehmen(h);return}
+  await zeig(h);if(BLEIB&&job&&job.h===h&&Niimbot.isSupported())await start(job);
 }
 function leer(){lauf++;job=null;hide();$('labels').replaceChildren();
   if(APP&&FREI&&Niimbot.isSupported()){$('hol').hidden=false;say('Bereit. Tippe in Firefox auf „In der Druck-App öffnen“, dann hier auf „Etikett abholen“.')}
@@ -119,16 +121,73 @@ async function drucken(){
     const o={model:MODEL,size:f.size,onProgress:()=>say('Druckt …')};
     if(f.n===1)await Niimbot.printImage(f.list[0],o);else await Niimbot.printBatch(f.list,o);
     zuletzt=f.h;const t=f.n>1?'Fertig: '+f.n+' Etiketten gedruckt.':'Fertig, Etikett gedruckt.';
-    if(BLEIB){bereit=true;say(t+' Lass dieses Fenster offen, dann druckt das nächste Etikett sofort.','ok')}
+    if(BLEIB){bereit=true;fehler=false;$('back').hidden=true;titel('✓ Drucker bereit');say(t+(APP?' Lass dieses Fenster offen, dann druckt das nächste Etikett sofort.':' Lass diesen Tab offen und wechsle zurück zum Kartenbestand. Jedes weitere Etikett druckt dann sofort im Hintergrund.'),'ok')}
     else{
       say(t+ENDE,'ok');
       setTimeout(()=>window.close(),1200);   /* zurück in die App; darf der Tab sich nicht schließen, bleibt der Knopf */
       setTimeout(()=>{if(!busy&&job===f)say(APP?'Fertig gedruckt. Du kannst zu Firefox zurück.':'Fertig gedruckt.','ok')},2200);
     }
   }catch(e){console.error(e);say(errText(e),'err');
-    if(BLEIB){bereit=false;geraet=null;try{await Niimbot.disconnect()}catch(x){}}}   /* beim nächsten Tippen neu auswählen */
+    if(BLEIB){fehler=bereit||fehler||reihe.length>0;bereit=false;geraet=null;titel('⚠ Nicht gedruckt');if(reihe.length)say(errText(e)+' Es warten noch '+reihe.length+' weitere.','err');try{await Niimbot.disconnect()}catch(x){}}}   /* beim nächsten Tippen neu auswählen */
   busy=false;button();
-  if(offen){offen=false;abholen()}
+  if(bereit&&reihe.length)naechstes();else if(offen){offen=false;abholen()}
+}
+/* ---------- Übergabe an die schon offene Druckseite (nur am Computer) ----------
+   Der Kanal verbindet ausschließlich Seiten dieser Adresse im selben Browser. Übergeben wird nur der unterschriebene Text hinter dem #,
+   und die offene Seite prüft ihn noch einmal vollständig. Ablauf: wer → da → etikett → ok. Gedruckt wird erst nach „etikett“,
+   deshalb druckt eine Seite, die zu spät antwortet, nichts doppelt. */
+const KANAL=BLEIB&&FREI&&Niimbot.isSupported()?new BroadcastChannel('etikett'):null,ICH=crypto.randomUUID(),NAME=document.title,WARTE=600,VIELE=20;
+let frage=null;const titel=t=>{document.title=t+' · '+NAME},sende=(t,an,h)=>KANAL.postMessage({t,von:ICH,an,h});
+if(KANAL)KANAL.onmessage=({data:d})=>{
+  if(!d||typeof d.t!=='string'||typeof d.von!=='string')return;
+  if(d.t==='wer'){if((bereit||busy&&geraet)&&reihe.length<VIELE)sende('da',d.von);else if(fehler)sende('fehler',d.von);return}
+  if(d.an!==ICH)return;
+  if(d.t==='etikett'){if(typeof d.h==='string'&&d.h.length<=MAXLEN&&(bereit||busy&&geraet)){annehmen(d.h);sende('ok',d.von)}return}
+  if(frage)frage(d);
+};
+/* '' = niemand da, 'ok' = übergeben, 'fehler' = offene Seite hatte zuletzt einen Fehler, 'offen' = Antwort blieb aus */
+const uebergeben=h=>new Promise(fertig=>{
+  let an='',f='',uhr=setTimeout(ende,WARTE);function ende(){clearTimeout(uhr);frage=null;fertig(an?'offen':f)}
+  frage=d=>{
+    if(d.t==='da'&&!an){an=d.von;clearTimeout(uhr);uhr=setTimeout(ende,3000);sende('etikett',an,h)}
+    else if(d.t==='fehler')f='fehler';
+    else if(d.t==='ok'&&d.von===an){clearTimeout(uhr);frage=null;fertig('ok')}
+  };
+  sende('wer');
+});
+async function start(j){
+  if(!KANAL)return;$('go').hidden=$('back').hidden=true;const a=await uebergeben(j.h);if(job!==j||busy)return;
+  if(a==='ok'){say('An die offene Druckseite übergeben. Du kannst diesen Tab schließen.','ok');window.close();return}
+  $('go').hidden=false;$('back').hidden=APP;
+  if(a==='offen'){say('Die offene Druckseite hat nicht geantwortet. Sieh nach, ob das Etikett schon gedruckt ist, bevor du hier tippst.','err');return}
+  if(a==='fehler'){say('Achtung: In der offenen Druckseite (Tab „⚠ Nicht gedruckt“) ist ein Etikett hängen geblieben. Sieh dort zuerst nach.','err');return}
+  if(await gemerkt()&&job===j&&!busy)drucken();
+}
+/* Gleicher Auftrag innerhalb von 3 Sekunden = Doppelklick */
+let eben='',ebenZeit=0;
+function annehmen(h){const t=Date.now();if(h===eben&&t-ebenZeit<3000)return;eben=h;ebenZeit=t;reihe.push(h);naechstes()}
+async function naechstes(){
+  if(dran||busy||!bereit||!reihe.length)return;dran=true;const h=reihe.shift();
+  try{await zeig(h)}finally{dran=false}
+  if(job&&job.h===h&&!busy)drucken();else naechstes();
+}
+/* Mit dem Chrome-Schalter „new permissions backend“ kennt Chrome den schon einmal erlaubten Drucker auch nach einem Neustart.
+   Ohne Schalter gibt es getDevices nicht, dann bleibt es bei der Auswahl von Hand. */
+async function gemerkt(){
+  const bt=navigator.bluetooth;if(!BLEIB||!bt.getDevices)return false;
+  try{
+    const d=(await bt.getDevices()).filter(x=>/^B1/.test(x.name||''));if(d.length!==1)return false;
+    say('Verbinde mit dem gemerkten Drucker …');
+    if(!await verbinde(d[0]))throw 0;
+    geraet=d[0];return true;
+  }catch(e){if(!busy)say('Der gemerkte Drucker antwortet nicht. Einschalten, NIIMBOT-App schließen, dann tippen.','err');return false}
+}
+const frist=(p,ms)=>Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(new Error('Frist')),ms))]);
+async function verbinde(d){
+  try{await frist(d.gatt.connect(),6000);return true}catch(e){}
+  if(!d.watchAdvertisements)return false;const ab=new AbortController();   /* nach einem Neustart muss Chrome den Drucker erst einmal hören */
+  try{const da=new Promise(r=>d.addEventListener('advertisementreceived',r,{once:true}));await d.watchAdvertisements({signal:ab.signal});await frist(da,8000);ab.abort();await frist(d.gatt.connect(),8000);return true}
+  catch(e){return false}finally{ab.abort()}
 }
 $('go').addEventListener('click',drucken);
 $('back').addEventListener('click',()=>{if(!job)return;const u=job.back;window.close();setTimeout(()=>{location.href=u},400)});
