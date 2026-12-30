@@ -51,7 +51,9 @@ def t(b):
     P = Page(b, link(pack(bild()))); assert P.p.evaluate("document.querySelectorAll('input,textarea,select,form,iframe,[contenteditable],a').length") == 0; assert all(u.startswith(URL) for u in P.req) and len(P.req) <= 7, P.req
     assert P.p.evaluate("[localStorage.length,sessionStorage.length,document.cookie]") == [0, 0, '']; assert P.p.evaluate('location.href') == URL and not any('v1.' in x for x in H.log)
     for f in ('druck.js', 'vendor/niimbot.js', 'index.html'):
-        c = re.sub(r'/\*.*?\*/|^\s*(//|\*).*$|//[^\'"\n]*$', '', (W / f).read_text(), flags=re.S | re.M); assert not re.search(r'fetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|innerHTML|outerHTML|insertAdjacent|document\.write|\beval\(|new Function|postMessage|localStorage|importScripts|WebTransport|RTCPeer', c), f
+        c = re.sub(r'/\*.*?\*/|^\s*(//|\*).*$|//[^\'"\n]*$', '', (W / f).read_text(), flags=re.S | re.M)
+        if f == 'druck.js': assert c.count('KANAL.postMessage({t,von:ICH,an,h})') == 1 and c.count("new BroadcastChannel('etikett')") == 1 and not re.search(r"addEventListener\('message'|window\.onmessage|opener", c); c = c.replace('KANAL.postMessage(', '')
+        assert not re.search(r'fetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|innerHTML|outerHTML|insertAdjacent|document\.write|\beval\(|new Function|postMessage|localStorage|importScripts|WebTransport|RTCPeer', c), f
 @test('Echtes Etikett: angezeigt, gedruckt, Bildpunkte kommen unverändert beim Drucker an')
 def t(b):
     x = bild(); P = Page(b, link(pack(x))); assert P.p.locator('canvas').count() == 1 and not P.p.evaluate('__p.asked||0'); m = P.druck(); assert 'Fertig' in m, m; q = P.p.evaluate('__p'); assert [base64.b64decode(v) for v in q['pages']] == [x] and q['size'] == [354, 576] and q['q']['filters'] == [{'namePrefix': 'B1'}], q['size']; assert not P.err, P.err
@@ -85,7 +87,7 @@ def t(b):
     P = Page(b, link(pack(x))); P.p.route('https://claude.ai/**', lambda r: r.fulfill(body='App')); P.p.evaluate('window.close=()=>{window.__zu=1}'); assert P.p.inner_text('#back') == 'Zurück zur Karte'; P.p.click('#back'); P.p.wait_for_url('https://claude.ai/artifact/Abc123Abc123Abc123#karte-PK-00007', timeout=3000)
     P = Page(b, link(pack(x, back=b'Abc123Abc123#etiketten'))); assert P.p.inner_text('#back') == 'Zurück zum Kartenbestand'
     for wie in ('drucken', 'knopf'):
-        c = b.new_context(); c.add_init_script(BT % (4097, 'false')); p = c.new_page(); p.goto(URL + 'README.md'); p.set_content(f'<a target="_blank" rel="noopener noreferrer" href="{URL}{link(pack(x))}">x</a>')
+        c = b.new_context(**({'user_agent': 'Mozilla/5.0 (Linux; Android 16) Chrome/149.0 Mobile'} if wie == 'drucken' else {})); c.add_init_script(BT % (4097, 'false')); p = c.new_page(); p.goto(URL + 'README.md'); p.set_content(f'<a target="_blank" rel="noopener noreferrer" href="{URL}{link(pack(x))}">x</a>')
         with c.expect_page() as i: p.click('a')
         q = i.value; q.wait_for_selector('#go:not([hidden])'); q.click('#go' if wie == 'drucken' else '#back'); p.wait_for_timeout(4000); assert q.is_closed() and len(c.pages) == 1, wie
     P = Page(b, link(pack(x)), dead='true'); P.p.evaluate("Niimbot.PAGE_ACK_MS=300;window.close=()=>{window.__zu=1};0"); assert 'nicht bestätigt' in P.druck(4000); assert not P.p.evaluate('window.__zu||0'), 'schließt trotz Fehler'
@@ -168,6 +170,51 @@ def t(b):
     p.evaluate("Niimbot.PAGE_ACK_MS=300;__p.dead=true"); ruf(p, g(x), 3500); assert n(p) == 4 and 'nicht bestätigt' in p.inner_text('#msg'); p.evaluate("__p.dead=false"); ruf(p, g(y)); assert n(p) == 4, 'nach einem Fehler nie von selbst'; p.click('#go'); p.wait_for_timeout(900); assert n(p) == 5 and p.evaluate('__p.asked') == 2
     p = auf(b, link(pack(x)), app=True, js=MIT); p.evaluate('t=>{__cl=t}', g(y)); p.evaluate("document.querySelector('#go').click();location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(2000); assert [base64.b64decode(v) for v in p.evaluate('__p.pages')] == [x, y], 'während des Drucks angeklickt'
     p = auf(b, link(pack(x)), app=True, js=MIT + "window.__zu=0;window.close=()=>{window.__zu++};", ua='Mozilla/5.0 (Linux; Android 16) Chrome/149.0 Mobile'); p.click('#go'); p.wait_for_timeout(2300); assert p.evaluate('__zu') == 1, 'Handy schließt wie bisher'
+class Zwei:
+    """App-Seite mit Links in neue Tabs (wie im Artefakt, noopener), alle Tabs im selben Browser"""
+    def __init__(s, b, js='', ua=None):
+        s.c = b.new_context(**({'user_agent': ua} if ua else {})); s.c.add_init_script('if(!window.__p){' + BT % (4097, 'false') + ';' + js + '}'); s.a = s.c.new_page(); s.a.goto(URL + 'README.md')
+    def klick(s, h, ms=1300):
+        s.a.set_content(f'<a target="_blank" rel="noopener noreferrer" href="{URL}{h}">x</a>')
+        with s.c.expect_page() as i: s.a.click('a')
+        i.value.on('pageerror', lambda e: print('       Seitenfehler', e)); s.a.wait_for_timeout(ms); return i.value
+    def erste(s, x): q = s.klick(link(pack(x))); assert not q.evaluate('__p.asked||0'); q.click('#go'); q.wait_for_timeout(1300); return q
+seiten = lambda q: [base64.b64decode(v) for v in q.evaluate('__p.pages')]
+@test('Druck im Hintergrund: offene Druckseite übernimmt weitere Etiketten, neuer Tab schließt sich, Reihenfolge stimmt')
+def t(b):
+    B = [bild() for _ in range(7)]; Z = Zwei(b); q = Z.erste(B[0]); assert seiten(q) == B[:1] and not q.is_closed() and 'Lass diesen Tab offen' in q.inner_text('#msg') and 'bereit' in q.title() and q.is_hidden('#back')
+    l = link(pack(B[1])); n = Z.klick(l); assert n.is_closed() and seiten(q) == B[:2] and q.evaluate('__p.asked') == 1 and len(Z.c.pages) == 2 and q.url == URL
+    for x in B[2:6]: Z.klick(link(pack(x)), 120)
+    Z.a.wait_for_timeout(6000); assert seiten(q) == B[:6] and len(Z.c.pages) == 2, len(seiten(q))
+    l = link(pack(B[6])); Z.klick(l, 300); Z.klick(l, 2500); assert seiten(q) == B, 'Doppelklick'; Z.a.wait_for_timeout(1500); Z.klick(l); assert seiten(q) == B + B[6:], 'gewollter Nachdruck'
+@test('Druck im Hintergrund: gefälschte, abgelaufene und fremde Nachrichten drucken nichts')
+def t(b):
+    Z = Zwei(b); x = bild(); q = Z.erste(x); d = pack(bild())
+    for h in (link(d, sign(d, FREMD)), link(pack(bild(), t=time.time() - 25 * 3600)), '#v1.x'): n = Z.klick(h, 900); assert not n.is_closed() and n.get_attribute('#msg', 'class') == 'err'; n.close()
+    m = Z.c.new_page(); m.goto(URL); m.evaluate("""async L=>{const k=new BroadcastChannel('etikett');let id='';k.onmessage=e=>{if(e.data.t==='da')id=e.data.von};k.postMessage({t:'wer',von:'z'});await new Promise(r=>setTimeout(r,300));if(!id)throw 1;
+      for(const v of [null,1,'x',{},{t:'etikett'},{t:'wer'},{t:{},von:{}}])k.postMessage(v);for(const h of L)k.postMessage({t:'etikett',von:'z',an:id,h});k.postMessage({t:'etikett',von:'z',an:id,h:{}});k.postMessage({t:'etikett',von:'z',an:id});k.postMessage({t:'etikett',von:'z',an:'falsch',h:L[0]})}""", [link(d, sign(d, FREMD)), link(pack(bild(), t=time.time() - 25 * 3600)), '#<img src=x onerror=alert(1)>', 'A' * 300000]); m.wait_for_timeout(800); assert seiten(q) == [x]
+    m.close(); y = bild(); assert Z.klick(link(pack(y))).is_closed() and seiten(q) == [x, y], 'nach Unsinn weiter bereit'
+@test('Druck im Hintergrund: Fehler bleibt sichtbar, danach druckt nichts von selbst, Abgelegtes geht nicht verloren')
+def t(b):
+    B = [bild() for _ in range(5)]; Z = Zwei(b); q = Z.erste(B[0]); q.evaluate('Niimbot.PAGE_ACK_MS=1200;__p.dead=true'); Z.klick(link(pack(B[1])), 200); Z.klick(link(pack(B[2])), 5000)
+    assert 'Nicht gedruckt' in q.title() and 'warten noch 1' in q.inner_text('#msg'), (q.title(), q.inner_text('#msg')); n = Z.klick(link(pack(B[3]))); assert not n.is_closed() and 'hängen geblieben' in n.inner_text('#msg') and n.is_visible('#go') and not n.evaluate('__p.asked||0')
+    q.evaluate('__p.dead=false'); q.click('#go'); q.wait_for_timeout(2500); assert seiten(q) == B[:3], len(seiten(q)); assert Z.klick(link(pack(B[4]))).is_closed() and seiten(q)[-1] == B[4]
+    q.close(); n = Z.klick(link(pack(B[0]))); assert not n.is_closed() and 'dann tippen' in n.inner_text('#msg'), 'ohne offene Druckseite wie beim ersten Mal'
+@test('Druck im Hintergrund: am Handy unverändert, kein Kanal')
+def t(b):
+    Z = Zwei(b, 'window.__k=0;window.BroadcastChannel=class{constructor(){__k++}};', 'Mozilla/5.0 (Linux; Android 16) Chrome/149.0 Mobile'); q = Z.klick(link(pack(bild()))); assert q.evaluate('__k') == 0 and q.is_visible('#go')
+@test('Druck im Hintergrund: gebremste Zeitgeber im verdeckten Tab halten den Druck nicht auf')
+def t(b):
+    Z = Zwei(b, "if(!location.hash)0;window.__brems=()=>{Object.defineProperty(document,'hidden',{get:()=>true});const s=setTimeout;window.setTimeout=(f,ms,...a)=>s(f,ms>1?Math.max(ms,20000):ms,...a)};"); B = [bild(), bild()]; q = Z.erste(B[0]); q.evaluate('__brems()'); Z.klick(link(pack(B[1])), 3000); assert seiten(q) == B and 'Fertig' in q.inner_text('#msg')
+MERK = "const bt=navigator.bluetooth,frag=bt.requestDevice;window.__v=0;let da=null;bt.getDevices=async()=>window.__leer?[]:[await(async()=>{const d=await frag({});__p.asked=0;const c=d.gatt.connect;d.gatt.connect=async()=>{__v++;if(window.__fern)throw new Error('range');return c()};d.addEventListener=(t,f)=>{if(t==='advertisementreceived')da=f};d.watchAdvertisements=async()=>{if(!window.__stumm)setTimeout(()=>{window.__fern=0;da({})},50)};return d})()];"
+@test('Chrome-Schalter: gemerkter Drucker druckt ohne Auswahl, sonst Knopf wie bisher, Fälschungen verbinden nie')
+def t(b):
+    x = bild()
+    for zusatz in ('', 'window.__fern=1;'): Z = Zwei(b, MERK + zusatz); q = Z.klick(link(pack(x)), 2600); assert seiten(q) == [x] and not q.evaluate('__p.asked||0') and q.evaluate('__v') > 0, q.inner_text('#msg')
+    y = bild(); assert Z.klick(link(pack(y))).is_closed() and seiten(q) == [x, y]
+    Z = Zwei(b, MERK + 'window.__leer=1;'); q = Z.klick(link(pack(x))); assert q.is_visible('#go') and seiten(q) == []; q.click('#go'); q.wait_for_timeout(1300); assert seiten(q) == [x] and q.evaluate('__p.asked') == 1
+    Z = Zwei(b, MERK + 'window.__fern=window.__stumm=1;'); q = Z.klick(link(pack(x)), 9500); assert seiten(q) == [] and 'antwortet nicht' in q.inner_text('#msg') and q.is_visible('#go')
+    d = pack(x); q = Zwei(b, MERK).klick(link(d, sign(d, FREMD))); assert q.evaluate('__v') == 0 and seiten(q) == []
 @test('Druck-App: installierbar, Aufruf web+etikett angemeldet, Installationsknopf nur dort')
 def t(b):
     p = auf(b, app=True, js=MIT); c = p.context.new_cdp_session(p); m = c.send('Page.getAppManifest'); assert not m['errors'], m['errors']; j = json.loads(m['data']); assert j['protocol_handlers'] == [{'protocol': 'web+etikett', 'url': './#%s'}]; ph = m.get('manifest', {}).get('protocolHandlers'); assert ph is None or ph[0]['url'] == URL + 'druck/#%s', ph; f = [x['errorId'] for x in c.send('Page.getInstallabilityErrors')['installabilityErrors']]; assert set(f) <= {'in-incognito'}, f
