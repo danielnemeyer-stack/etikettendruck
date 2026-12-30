@@ -155,7 +155,19 @@ def t(b):
     q = (W / 'druck.js').read_text(); assert re.findall(r"'web\+etikett:[^']*'", q) == ["'web+etikett:hol'"] and "package=com.android.chrome;end'" in q and 'browser_fallback_url' not in q; assert set(re.findall(r'clipboard\.(\w+)\(([^)]*)\)', q)) == {('writeText', 'ZIEL+job.h'), ('writeText', "''"), ('readText', '')}
 @test('Druck-App: läuft ein Druck, unterbricht ihn kein neuer Aufruf')
 def t(b):
-    x = bild(); p = auf(b, link(pack(x)), app=True, js=MIT); p.evaluate("__cl='x';document.querySelector('#go').click();location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(1000); assert 'Fertig' in p.inner_text('#msg') and len(p.evaluate('__p.pages')) == 1 and p.url == URL + 'druck/'
+    x = bild(); p = auf(b, link(pack(x)), app=True, js=MIT); p.evaluate("__cl='x';document.querySelector('#go').click();location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(1000); assert 'kein Etikett' in p.inner_text('#msg') and len(p.evaluate('__p.pages')) == 1 and p.url == URL + 'druck/'
+@test('Druck-App bleibt offen: Drucker nur einmal wählen, weitere geprüfte Etiketten drucken sofort, nie doppelt')
+def t(b):
+    ruf = lambda p, z, ms=900: (p.evaluate('t=>{__cl=t}', z), p.evaluate("location.hash='#web%2Betikett%3Ahol'"), p.wait_for_timeout(ms)); g = lambda x, **k: URL + 'druck/' + link(pack(x, **k)); n = lambda p: len(p.evaluate('__p.pages')); x, y, z = bild(), bild(), bild(); d = pack(z)
+    p = auf(b, app=True, js=MIT + "window.__zu=0;window.close=()=>{window.__zu++};"); ruf(p, g(x)); assert n(p) == 0 and not p.evaluate('__p.asked||0'), 'erster Druck braucht einen Tipp'
+    p.click('#go'); p.wait_for_timeout(2600); assert n(p) == 1 and p.evaluate('__zu') == 0 and 'offen' in p.inner_text('#msg')
+    gy = g(y); ruf(p, gy); assert n(p) == 2 and p.evaluate('__p.asked') == 1 and [base64.b64decode(v) for v in p.evaluate('__p.pages')] == [x, y]
+    ruf(p, gy); assert n(p) == 2 and 'gerade gedruckt' in p.inner_text('#msg'); p.click('#go'); p.wait_for_timeout(900); assert n(p) == 3
+    for f in ('privat', URL + 'druck/' + link(d, sign(d, FREMD)), g(z, t=time.time() - 25 * 3600), URL + link(d)): ruf(p, f, 400); assert n(p) == 3 and p.get_attribute('#msg', 'class') == 'err', f[:40]
+    p.evaluate("navigator.bluetooth.requestDevice({}).then(d=>d.gatt.disconnect())"); p.wait_for_timeout(50); ruf(p, g(z)); assert n(p) == 4 and p.evaluate('__p.asked') == 1, 'nach Verbindungsabbruch ohne neue Auswahl'
+    p.evaluate("Niimbot.PAGE_ACK_MS=300;__p.dead=true"); ruf(p, g(x), 3500); assert n(p) == 4 and 'nicht bestätigt' in p.inner_text('#msg'); p.evaluate("__p.dead=false"); ruf(p, g(y)); assert n(p) == 4, 'nach einem Fehler nie von selbst'; p.click('#go'); p.wait_for_timeout(900); assert n(p) == 5 and p.evaluate('__p.asked') == 2
+    p = auf(b, link(pack(x)), app=True, js=MIT); p.evaluate('t=>{__cl=t}', g(y)); p.evaluate("document.querySelector('#go').click();location.hash='#web%2Betikett%3Ahol'"); p.wait_for_timeout(2000); assert [base64.b64decode(v) for v in p.evaluate('__p.pages')] == [x, y], 'während des Drucks angeklickt'
+    p = auf(b, link(pack(x)), app=True, js=MIT + "window.__zu=0;window.close=()=>{window.__zu++};", ua='Mozilla/5.0 (Linux; Android 16) Chrome/149.0 Mobile'); p.click('#go'); p.wait_for_timeout(2300); assert p.evaluate('__zu') == 1, 'Handy schließt wie bisher'
 @test('Druck-App: installierbar, Aufruf web+etikett angemeldet, Installationsknopf nur dort')
 def t(b):
     p = auf(b, app=True, js=MIT); c = p.context.new_cdp_session(p); m = c.send('Page.getAppManifest'); assert not m['errors'], m['errors']; j = json.loads(m['data']); assert j['protocol_handlers'] == [{'protocol': 'web+etikett', 'url': './#%s'}]; ph = m.get('manifest', {}).get('protocolHandlers'); assert ph is None or ph[0]['url'] == URL + 'druck/#%s', ph; f = [x['errorId'] for x in c.send('Page.getInstallabilityErrors')['installabilityErrors']]; assert set(f) <= {'in-incognito'}, f
