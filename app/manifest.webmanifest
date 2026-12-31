@@ -1,7 +1,7 @@
 {
  "id": "./",
- "name": "Kartenbestand",
- "short_name": "Karten",
+ "name": "Karti",
+ "short_name": "Karti",
  "lang": "de",
  "start_url": "./",
  "scope": "./",
