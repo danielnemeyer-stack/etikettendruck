@@ -106,7 +106,7 @@ def t(b):
     assert auf('#' + ID).url == 'https://claude.ai/artifact/' + ID
     for x in ('', '#', '#Abc123Abc123Abc124', '#https://evil.example', '#//evil.example', '#javascript:alert(1)', '#' + ID + '/../x', '#<img src=x>', '?neu', '?neu#Abc123Abc123Abc124', '?u=https://evil.example#x'): p = auf(x); assert p.url.startswith(URL) and 'nur den Kartenbestand' in p.inner_text('#msg') and not p.is_visible('#neu'), x
     p = auf('?neu#' + ID); assert p.url == URL + 'app/#' + ID and p.is_visible('#neu') and p.title() == 'Kartenbestand' and p.locator('input,form,textarea').count() == 0
-    c = p.context.new_cdp_session(p); m = c.send('Page.getAppManifest'); assert not m['errors'] and json.loads(m['data'])['name'] == 'Kartenbestand', m; f = [x['errorId'] for x in c.send('Page.getInstallabilityErrors')['installabilityErrors']]; assert set(f) <= {'in-incognito'}, f
+    c = p.context.new_cdp_session(p); m = c.send('Page.getAppManifest'); assert not m['errors'] and [json.loads(m['data'])[k] for k in ('name', 'short_name', 'id')] == ['Karti', 'Karti', './'], m; f = [x['errorId'] for x in c.send('Page.getInstallabilityErrors')['installabilityErrors']]; assert set(f) <= {'in-incognito'}, f
     p.evaluate("dispatchEvent(Object.assign(new Event('beforeinstallprompt',{cancelable:true}),{prompt:async()=>{window.__inst=1}}))"); p.click('#inst'); assert p.evaluate('window.__inst') == 1
     q = p.context.new_page(); q.route('https://claude.ai/**', lambda r: r.fulfill(body='App')); q.goto(URL + 'app/'); q.wait_for_url('https://claude.ai/artifact/' + ID, timeout=3000)
     p.evaluate("localStorage.setItem('karti','https://evil.example')"); q.goto(URL + 'app/'); q.wait_for_timeout(400); assert q.url == URL + 'app/' and 'nur den Kartenbestand' in q.inner_text('#msg')
